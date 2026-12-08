@@ -26,11 +26,25 @@
   button:disabled{opacity:.4}
   .hint{position:fixed;top:calc(10px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:rgba(0,0,0,.8);color:#fff;padding:8px 14px;border-radius:20px;font-size:14px;z-index:6;display:none;white-space:nowrap}
   .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:flex-end;justify-content:center;z-index:10}
-  .sheet{background:#fff;width:100%;max-width:600px;border-radius:16px 16px 0 0;padding:16px;padding-bottom:max(16px,env(safe-area-inset-bottom))}
-  .sheet h3{font-size:17px;margin-bottom:10px}
-  #pad{width:100%;height:200px;border:1px solid #ccc;border-radius:10px;background:#fafafa;touch-action:none;display:block}
-  .row{display:flex;gap:10px;margin-top:12px}
-    #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:16px;padding:20px;text-align:center}
+  .sheet{background:#fff;width:100%;max-width:600px;max-height:92vh;overflow-y:auto;border-radius:16px 16px 0 0;padding:16px 16px 0}
+  .tabs{display:flex;background:#e8eaed;border-radius:10px;padding:3px;margin-bottom:10px}
+  .tab{background:transparent;color:#444;padding:10px 6px;font-size:15px;border-radius:8px}
+  .tab.on{background:#fff;color:#1a73e8;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+  #pad{width:100%;height:170px;border:1px solid #ccc;border-radius:10px;background:#fafafa;touch-action:none;display:block}
+  .sub{font-size:13px;color:#777;margin-top:6px;text-align:center}
+  .pick{display:block;text-align:center;background:#e8f0fe;color:#1a73e8;border:1px dashed #1a73e8;border-radius:10px;padding:14px;font-size:15px;font-weight:600}
+  .pick.sm{padding:10px;font-size:14px;margin-top:6px}
+  .prev{min-height:60px;border:1px solid #ddd;border-radius:10px;margin-top:8px;display:flex;align-items:center;justify-content:center;font-size:13px;color:#777;padding:6px;text-align:center;background:repeating-conic-gradient(#f3f3f3 0 25%,#fff 0 50%) 0/16px 16px}
+  .prev img{max-width:100%;max-height:110px}
+  .opts{margin-top:14px;border-top:1px solid #eee;padding-top:10px}
+  .oh{font-size:13px;font-weight:700;color:#555;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+  .opt{display:flex;align-items:center;gap:10px;padding:9px 0;font-size:16px}
+  .opt input{width:22px;height:22px;accent-color:#1a73e8}
+  .muted{color:#888;font-size:14px}
+  .txt{width:100%;padding:11px;border:1px solid #ccc;border-radius:8px;font-size:16px;margin:0 0 6px}
+  #padErr{color:#d93025;font-size:14px;min-height:0;margin-top:8px}
+  .row{display:flex;gap:10px;position:sticky;bottom:0;background:#fff;padding:12px 0;padding-bottom:max(12px,env(safe-area-inset-bottom));margin-top:6px}
+  #loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:16px;padding:20px;text-align:center}
 </style>
 </head>
 <body>
@@ -56,11 +70,39 @@
   <button class="wa" id="btnWa">WhatsApp</button>
 </div>
 
-<!-- Signature pad -->
+<!-- Signature sheet -->
 <div class="modal" id="padModal">
   <div class="sheet">
-    <h3>Draw your signature</h3>
-    <canvas id="pad"></canvas>
+    <div class="tabs">
+      <button class="tab on" id="tabDraw">Draw</button>
+      <button class="tab" id="tabPhoto">Upload photo</button>
+    </div>
+
+    <div id="modeDraw">
+      <canvas id="pad"></canvas>
+      <div class="sub">Draw your signature above</div>
+    </div>
+
+    <div id="modePhoto" style="display:none">
+      <label class="pick">Choose or take photo of signature<input id="sigFile" type="file" accept="image/*" hidden></label>
+      <div class="prev" id="sigPrev">Sign on plain white paper, then take a clear photo</div>
+    </div>
+
+    <div class="opts">
+      <div class="oh">Options</div>
+      <label class="opt"><input type="checkbox" id="oDate"> Add date <span class="muted" id="today"></span></label>
+      <label class="opt"><input type="checkbox" id="oDesig"> Add designation</label>
+      <input class="txt" id="tDesig" placeholder="e.g. Project Engineer" style="display:none">
+      <label class="opt"><input type="checkbox" id="oComp"> Add company</label>
+      <input class="txt" id="tComp" placeholder="Company name" style="display:none">
+      <label class="opt"><input type="checkbox" id="oStamp"> Add company stamp</label>
+      <div id="stampBox" style="display:none">
+        <label class="pick sm">Choose or take photo of stamp<input id="stampFile" type="file" accept="image/*" hidden></label>
+        <div class="prev" id="stampPrev">Stamp on plain white paper works best</div>
+      </div>
+    </div>
+
+    <div id="padErr"></div>
     <div class="row">
       <button class="sec" id="padCancel">Cancel</button>
       <button class="sec" id="padClear">Clear</button>
@@ -73,14 +115,19 @@
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
 const $ = id => document.getElementById(id);
-let pdfBytes = null, fileName = 'document.pdf', sigDataUrl = null, placements = [], signedFile = null;
+let pdfBytes = null, fileName = 'document.pdf', placements = [], signedFile = null;
+let mode = 'draw', photoSig = null, stampCanvas = null, blockUrl = null, stampUrl = null;
 
 const show = id => ['barSign','barPlace','barOut'].forEach(b => $(b).style.display = b === id ? 'flex' : 'none');
+const pad2 = n => String(n).padStart(2,'0');
+const now = new Date();
+const TODAY = pad2(now.getDate()) + '/' + pad2(now.getMonth()+1) + '/' + now.getFullYear();
+$('today').textContent = '(' + TODAY + ')';
 
 /* ===== CONFIG: paste your Apps Script /exec URL ===== */
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyw8-aR-cSWfraqwd8fUZf3PXOxU45xXdkENxRtWSSsR5oirBOC4h_EZ3-MT0dLffZn/exec';
 
-/* ---------- Load PDF from link (?id=...) — signer cannot attach ---------- */
+/* ---------- Load PDF from link (?id=...) — signer cannot attach a PDF ---------- */
 (async function init(){
   const id = new URLSearchParams(location.search).get('id');
   if (!id) return fail('No document. Please use the link you received.');
@@ -116,59 +163,165 @@ async function render(bytes){
   show('barSign');
 }
 
-/* ---------- Signature pad ---------- */
+/* ---------- Saved text (designation / company) for next time ---------- */
+try {
+  $('tDesig').value = localStorage.getItem('esign_desig') || '';
+  $('tComp').value  = localStorage.getItem('esign_comp')  || '';
+} catch(e) {}
+
+/* ---------- Options toggles (all off by default) ---------- */
+const toggle = (cb, el) => { $(cb).onchange = () => { $(el).style.display = $(cb).checked ? 'block' : 'none'; $('padErr').textContent = ''; }; };
+toggle('oDesig','tDesig'); toggle('oComp','tComp'); toggle('oStamp','stampBox');
+
+/* ---------- Signature sheet ---------- */
 const pad = $('pad'), pctx = pad.getContext('2d');
 let drawing = false, drew = false;
-function openPad(){
-  $('padModal').style.display = 'flex';
+function sizePad(){
   const r = pad.getBoundingClientRect(), d = window.devicePixelRatio || 1;
   pad.width = r.width * d; pad.height = r.height * d;
   pctx.setTransform(d,0,0,d,0,0);
   pctx.lineWidth = 2.5; pctx.lineCap = 'round'; pctx.lineJoin = 'round'; pctx.strokeStyle = '#0b2a8a';
   drew = false;
 }
+function setMode(m){
+  mode = m;
+  $('tabDraw').classList.toggle('on', m === 'draw'); $('tabPhoto').classList.toggle('on', m === 'photo');
+  $('modeDraw').style.display = m === 'draw' ? 'block' : 'none';
+  $('modePhoto').style.display = m === 'photo' ? 'block' : 'none';
+  if (m === 'draw') sizePad();
+  $('padErr').textContent = '';
+}
+$('tabDraw').onclick = () => setMode('draw');
+$('tabPhoto').onclick = () => setMode('photo');
+function openPad(){
+  $('padModal').style.display = 'flex';
+  $('padErr').textContent = '';
+  setMode(mode);
+}
 const pt = e => { const r = pad.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 pad.onpointerdown = e => { drawing = true; drew = true; pad.setPointerCapture(e.pointerId); pctx.beginPath(); pctx.moveTo(...pt(e)); };
 pad.onpointermove = e => { if (!drawing) return; pctx.lineTo(...pt(e)); pctx.stroke(); };
 pad.onpointerup = pad.onpointercancel = () => drawing = false;
-$('padClear').onclick = () => { pctx.clearRect(0,0,pad.width,pad.height); drew = false; };
+
+$('padClear').onclick = () => {
+  if (mode === 'draw') { pctx.clearRect(0,0,pad.width,pad.height); drew = false; }
+  else { photoSig = null; $('sigPrev').textContent = 'Sign on plain white paper, then take a clear photo'; $('sigFile').value = ''; }
+};
 $('padCancel').onclick = () => $('padModal').style.display = 'none';
+
+/* ---------- Photo upload: remove white paper background ---------- */
+function loadImage(file){
+  return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(file); });
+}
+async function cleanPhoto(file, maxDim){
+  const img = await loadImage(file);
+  const s = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.naturalWidth * s); c.height = Math.round(img.naturalHeight * s);
+  const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, c.width, c.height);
+  const id = ctx.getImageData(0, 0, c.width, c.height), d = id.data;
+  // estimate paper brightness (90th percentile)
+  const hist = new Uint32Array(256), n = d.length / 4;
+  for (let i = 0; i < d.length; i += 4) hist[(d[i]*0.299 + d[i+1]*0.587 + d[i+2]*0.114) | 0]++;
+  let acc = 0, paper = 255;
+  for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= n * 0.9) { paper = v; break; } }
+  const hi = paper - 25, lo = Math.max(0, paper - 95);
+  for (let i = 0; i < d.length; i += 4) {
+    const l = d[i]*0.299 + d[i+1]*0.587 + d[i+2]*0.114;
+    const a = l >= hi ? 0 : l <= lo ? 255 : 255 * (hi - l) / (hi - lo);
+    d[i+3] = a;
+  }
+  ctx.putImageData(id, 0, 0);
+  return cropCanvas(c, 40);
+}
+function cropCanvas(c, minA){
+  const d = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+  let x0=c.width,y0=c.height,x1=-1,y1=-1;
+  for (let y=0;y<c.height;y++) for (let x=0;x<c.width;x++) if (d[(y*c.width+x)*4+3] > minA) {
+    if(x<x0)x0=x; if(y<y0)y0=y; if(x>x1)x1=x; if(y>y1)y1=y; }
+  if (x1 < 0) return null;
+  const p = 6, w = x1-x0+p*2, h = y1-y0+p*2;
+  const o = document.createElement('canvas'); o.width = w; o.height = h;
+  o.getContext('2d').drawImage(c, x0-p, y0-p, w, h, 0, 0, w, h);
+  return o;
+}
+function preview(box, canvas){ $(box).innerHTML = ''; const i = new Image(); i.src = canvas.toDataURL('image/png'); $(box).appendChild(i); }
+
+$('sigFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('sigPrev').textContent = 'Processing…';
+  try { photoSig = await cleanPhoto(f, 1200); } catch(err) { photoSig = null; }
+  if (photoSig) preview('sigPrev', photoSig); else $('sigPrev').textContent = 'Could not read the signature. Try a clearer photo on white paper.';
+};
+$('stampFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $('stampPrev').textContent = 'Processing…';
+  try { stampCanvas = await cleanPhoto(f, 800); } catch(err) { stampCanvas = null; }
+  if (stampCanvas) preview('stampPrev', stampCanvas); else $('stampPrev').textContent = 'Could not read the stamp. Try a clearer photo on white paper.';
+};
+
+/* ---------- Build signature block (signature + optional text lines) ---------- */
+function buildBlock(sig, lines){
+  const SIG_H = 170, FONT = 34, LH = 44, GAP = 8;
+  const s = SIG_H / sig.height, sw = sig.width * s;
+  const m = document.createElement('canvas').getContext('2d'); m.font = FONT + 'px Arial, Helvetica, sans-serif';
+  const tw = Math.max(0, ...lines.map(t => m.measureText(t).width));
+  const W = Math.ceil(Math.max(sw, tw)) + 8, H = Math.ceil(SIG_H + (lines.length ? GAP + lines.length * LH : 0)) + 4;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(sig, 0, 0, sw, SIG_H);
+  ctx.font = FONT + 'px Arial, Helvetica, sans-serif'; ctx.fillStyle = '#111'; ctx.textBaseline = 'top';
+  lines.forEach((t, i) => ctx.fillText(t, 2, SIG_H + GAP + i * LH));
+  return c.toDataURL('image/png');
+}
+
 $('padOk').onclick = () => {
-  if (!drew) return;
-  sigDataUrl = trim(pad);
+  const err = m => { $('padErr').textContent = m; };
+  const sig = mode === 'draw' ? (drew ? cropCanvas(pad, 0) : null) : photoSig;
+  if (!sig) return err(mode === 'draw' ? 'Please draw your signature.' : 'Please upload a photo of your signature.');
+  const desig = $('tDesig').value.trim(), comp = $('tComp').value.trim();
+  if ($('oDesig').checked && !desig) return err('Please enter your designation, or untick it.');
+  if ($('oComp').checked && !comp) return err('Please enter the company name, or untick it.');
+  if ($('oStamp').checked && !stampCanvas) return err('Please upload a photo of the company stamp, or untick it.');
+  const lines = [];
+  if ($('oDesig').checked) lines.push(desig);
+  if ($('oComp').checked) lines.push(comp);
+  if ($('oDate').checked) lines.push('Date: ' + TODAY);
+  try { localStorage.setItem('esign_desig', desig); localStorage.setItem('esign_comp', comp); } catch(e) {}
+  blockUrl = buildBlock(sig, lines);
+  stampUrl = $('oStamp').checked ? stampCanvas.toDataURL('image/png') : null;
   $('padModal').style.display = 'none';
   $('hint').style.display = 'block';
 };
 $('btnSign').onclick = openPad;
 $('btnRedo').onclick = () => { placements.forEach(p => p.el.remove()); placements = []; openPad(); };
 
-function trim(c){ // crop empty space around the signature
-  const d = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-  let x0=c.width,y0=c.height,x1=0,y1=0;
-  for (let y=0;y<c.height;y++) for (let x=0;x<c.width;x++) if (d[(y*c.width+x)*4+3]) {
-    if(x<x0)x0=x; if(y<y0)y0=y; if(x>x1)x1=x; if(y>y1)y1=y; }
-  const pad = 6, w = x1-x0+pad*2, h = y1-y0+pad*2;
-  const o = document.createElement('canvas'); o.width = w; o.height = h;
-  o.getContext('2d').drawImage(c, x0-pad, y0-pad, w, h, 0, 0, w, h);
-  return o.toDataURL('image/png');
-}
-
 /* ---------- Place / move / resize ---------- */
-function placeSig(e){
-  if (!sigDataUrl || e.target.closest('.sig') || $('barOut').style.display === 'flex') return;
+function addItem(url, page, left, top, w){
+  return new Promise(ok => {
+    const img = new Image(); img.src = url;
+    img.onload = () => {
+      const h = w * img.naturalHeight / img.naturalWidth;
+      const el = document.createElement('div'); el.className = 'sig';
+      el.innerHTML = `<img src="${url}"><div class="x">×</div><div class="rs"></div>`;
+      Object.assign(el.style, {left:left+'px', top:(top - h/2)+'px', width:w+'px', height:h+'px'});
+      page.appendChild(el);
+      const p = {el, page, url}; placements.push(p);
+      drag(el, p); ok(p);
+    };
+  });
+}
+async function placeSig(e){
+  if (!blockUrl || e.target.closest('.sig') || $('barOut').style.display === 'flex') return;
   const page = e.currentTarget, r = page.getBoundingClientRect();
-  const img = new Image(); img.src = sigDataUrl;
-  img.onload = () => {
-    const w = r.width * 0.32, h = w * img.naturalHeight / img.naturalWidth;
-    const el = document.createElement('div'); el.className = 'sig';
-    el.innerHTML = `<img src="${sigDataUrl}"><div class="x">×</div><div class="rs"></div>`;
-    Object.assign(el.style, {left:(e.clientX-r.left-w/2)+'px', top:(e.clientY-r.top-h/2)+'px', width:w+'px', height:h+'px'});
-    page.appendChild(el);
-    const p = {el, page}; placements.push(p);
-    drag(el, p);
-    $('hint').style.display = 'none';
-    show('barPlace');
-  };
+  const x = e.clientX - r.left, y = e.clientY - r.top;
+  const w = r.width * 0.32, sw = stampUrl ? r.width * 0.2 : 0, gap = 6;
+  // keep signature (and stamp beside it) inside the page
+  let left = Math.max(4, Math.min(x - w/2, r.width - w - (sw ? sw + gap : 0) - 4));
+  $('hint').style.display = 'none';
+  await addItem(blockUrl, page, left, y, w);
+  if (stampUrl) await addItem(stampUrl, page, left + w + gap, y, sw);
+  show('barPlace');
 }
 function drag(el, p){
   const ratio = () => el.offsetHeight / el.offsetWidth;
@@ -191,9 +344,9 @@ function drag(el, p){
 $('btnDone').onclick = async () => {
   $('btnDone').disabled = true; $('btnDone').textContent = 'Saving…';
   const doc = await PDFLib.PDFDocument.load(pdfBytes);
-  const png = await doc.embedPng(sigDataUrl);
-  const pages = doc.getPages();
-  for (const {el, page} of placements) {
+  const pages = doc.getPages(), cache = {};
+  for (const {el, page, url} of placements) {
+    const png = cache[url] || (cache[url] = await doc.embedPng(url));
     const pg = pages[+page.dataset.index];
     const {width:pw, height:ph} = pg.getSize();
     const k = pw / page.clientWidth;
